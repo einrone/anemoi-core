@@ -393,6 +393,8 @@ class BaseGraphModel(nn.Module):
         dict[str, torch.Tensor]
             Model output (after post-processing)
         """
+        print("Batch in predicion step of base graph model", batch.keys())
+        print(batch[list(batch.keys())[0]].shape)
         with torch.no_grad():
             dataset_names = list(batch.keys())
 

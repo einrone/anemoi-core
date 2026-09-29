@@ -89,7 +89,7 @@ system:
       root: /leonardo_work/DestE_340_26/users/sbuurman/multi-domain-training/output/logs/
   input:
     graph: /leonardo_work/DestE_340_26/users/sbuurman/graphs/hectometric/graphs_7_10_new
-    warm_start: /leonardo_work/DestE_340_26/users/asalihi0/de330-md/multi-domain/output/reproduce/checkpoint/2a93d099d0d946128d1c334b9c349013/last.ckpt
+    warm_start: #/leonardo_work/DestE_340_26/users/asalihi0/de330-md/multi-domain/output/reproduce/checkpoint/2a93d099d0d946128d1c334b9c349013/last.ckpt
     dataset: null
     #${dataloader.training.datasets.data.dataset_config}
   files:
@@ -236,6 +236,7 @@ model:
       max_val: 1
 
 training:
+  num_sanity_val_steps: 0
   # No transfer learning for now, just train from scratch
   run_id:
   #84de27676b254ef39f15210dec79551a
@@ -246,8 +247,8 @@ training:
   # 4e0cfed768bc445c9d88a3d450e24ec6
   #1f404692ab324b3b98c9c4f86274814f #a088b36da03241d58f2dd24a462fdbba
   #51e225bccd9143f9bf12ed251a8f00ed # pre-trained checkpoint on km-scale data (with gating)
-  transfer_learning: True
-  load_weights_only: True
+  transfer_learning: False
+  load_weights_only: False
   max_epochs: null
   max_steps: 9000
   lr:

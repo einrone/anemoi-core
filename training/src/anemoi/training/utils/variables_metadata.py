@@ -26,13 +26,13 @@ def extract_variables_metadata_from_checkpoint(
 ) -> dict[str, dict] | None:
     """Extract per-dataset variables_metadata from a loaded checkpoint."""
     dataset_metadata = checkpoint.get("hyper_parameters", {}).get("metadata", {}).get("dataset", {})
-    ckpt_variables_metadata = {}
-    for dataset_name in dataset_names:
-        ds_inference = dataset_metadata.get(dataset_name, {})
-        vm = ds_inference.get("variables_metadata")
-        if vm is not None:
-            ckpt_variables_metadata[dataset_name] = vm
-    return ckpt_variables_metadata or None
+
+    if not dataset_names:
+        return None
+
+    dataset_name = next(iter(dataset_names))
+    ds_inference = dataset_metadata.get(dataset_name, {})
+    return ds_inference.get("variables_metadata")
 
 
 def check_variables_metadata_compatibility(

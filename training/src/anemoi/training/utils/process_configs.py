@@ -51,16 +51,12 @@ class ProcessConfigs:
             if isinstance(obj, dict):
                 if key in obj and "data" in obj.get(key, {}):
                     template = deepcopy(obj[key]["data"])
-                    #obj[key].pop("data")
-                    for k, v in hecto_dirs.items():
-                        tmp = deepcopy(template)
-                        if "dataset_config" in tmp:
-                            self._findcutoutnulls(tmp["dataset_config"], {"dataset": v[0]})
-                            self._inject_date(tmp, v[1], v[2])
-                            obj[key][k] = tmp
-                        else:
-                            obj[key][k] = tmp
-                    obj[key].pop("data", None)  # Remove the original "data" key after processing
+                    obj[key].pop("data")
+                    for k, (dataset_path, start, end) in hecto_dirs.items():
+                        obj[key][k] = deepcopy(template)
+                        if "dataset_config" in obj[key][k]:
+                            self._findcutoutnulls(obj[key][k]["dataset_config"], {"dataset": dataset_path})
+                            self._inject_date(obj[key][k], start, end)
                 else:
                     # Otherwise, keep traversing deeper
                     for k, v in list(obj.items()):
@@ -70,17 +66,14 @@ class ProcessConfigs:
                 for i, item in enumerate(obj):
                     if isinstance(item, dict) and key in item and "data" in item.get(key, {}):
                         # Replace the entire element if it has dataset=None
-                        # obj[i].pop(key)
-                        template = deepcopy(obj[i][key]["data"])
-                        for k, v in hecto_dirs.items():
-                            tmp = deepcopy(item[key]["data"])
-                            if "dataset_config" in tmp:
-                                self._findcutoutnulls(tmp["dataset_config"], {"dataset": v[0]})
-                                self._inject_date(tmp, v[1], v[2])
-                                obj[i][key][k] = tmp
-                            else:
-                                obj[i][key][k] = tmp
-                        obj[i][key].pop("data", None)  # Remove the original "data" key after processing
+                        template = deepcopy(item[key]["data"])
+                        obj[i].pop(key)
+                        obj[i][key] = {}
+                        for k, (dataset_path, start, end) in hecto_dirs.items():
+                            obj[i][key][k] = deepcopy(template)
+                            if "dataset_config" in obj[i][key][k]:
+                                self._findcutoutnulls(obj[i][key][k]["dataset_config"], {"dataset": dataset_path})
+                                self._inject_date(obj[i][key][k], start, end)
                     else:
                         recurse(item)
 
@@ -204,9 +197,7 @@ class ProcessConfigs:
         dataset_names = list(hecto_dirs_train.keys())
         self.config["model"]["encoders"]["multi-domain"]["datasets"] = dataset_names
         self.config["model"]["decoders"]["multi-domain"]["datasets"] = dataset_names
-        # print("Config after preprocessing", self.config)
-        # print("DATALOADER CONFIG:")
-        # print(self.config["dataloader"]["training"]["datasets"])
+        print("Config after preprocessing", self.config)
         return OmegaConf.create(self.config)
 
 
@@ -220,8 +211,8 @@ def main(config: DictConfig) -> None:
     # pc.process
     config = pc.update()
     # print("config after processing", config)
-    # print("DATALOADER CONFIG:")
-    # print(config["dataloader"])
+    print("DATALOADER CONFIG:")
+    print(config["dataloader"])
     # print("DATA CONFIG:")
     # print(config["data"])
 

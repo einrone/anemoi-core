@@ -55,6 +55,8 @@ class AnemoiDataset(IterableDataset, ABC):
             Shuffle batches, by default True
         """
         self.data_readers = data_readers
+        self.sample_data_reader_name = list(self.data_readers.keys())[0]
+        self.sample_data_reader = self.data_readers[self.sample_data_reader_name]
         self.shuffle = shuffle
         self.label = label
         self.dataset_names = list(data_readers.keys())
@@ -126,7 +128,12 @@ class AnemoiDataset(IterableDataset, ABC):
 
     def _collect(self, attr_name: str) -> dict:
         """Helper method to collect attributes from all data readers."""
-        return {name: getattr(dataset, attr_name) for name, dataset in self.data_readers.items()}
+        # return {name: getattr(dataset, attr_name) for name, dataset in self.data_readers.items()}
+        if attr_name is "field_shape":
+            return {name: getattr(dataset, attr_name) for name, dataset in self.data_readers.items()}
+        else:
+            return {self.sample_data_reader_name: getattr(self.sample_data_reader, attr_name)}
+            
 
     @cached_property
     def statistics(self) -> dict[str, dict]:
@@ -330,12 +337,8 @@ class AnemoiDataset(IterableDataset, ABC):
     def shard_shapes(self) -> dict[str, list]:
         """Return shard shapes for all data readers."""
         shard_shapes = {}
-        print("Reader group size", self.reader_group_size)
         for name, dataset in self.data_readers.items():
-            print("dataset name", name)
-            print("grid size", dataset.grid_size)
             shard_shapes[name] = get_balanced_partition_sizes(dataset.grid_size, self.reader_group_size)
-        print("shard shapes", shard_shapes)
         return shard_shapes
 
     def get_shard_slice(self, dataset_name: str, reader_group_rank: int) -> slice:
@@ -353,7 +356,6 @@ class AnemoiDataset(IterableDataset, ABC):
         -------
             list[tuple[str, int]]: A list of tuples containing the domain name and index for each shuffled chunk.
         """
-        print("shard shapes", self.shard_shapes)
         if self.shuffle:
             shuffled_chunk_indices = {
                 group: self.rng.choice(
@@ -363,19 +365,16 @@ class AnemoiDataset(IterableDataset, ABC):
                 )[self.chunk_index_range[group]]
                 for group, indices in self.valid_date_indices.items()
             }
-            print("shuffled_chunk_indices", shuffled_chunk_indices)
 
             labeled_samples_and_indexes = [
                 (group, i) for group, indices in shuffled_chunk_indices.items() for i in indices
             ]
-            print("labeled_samples_and_indexes", labeled_samples_and_indexes)
 
             labeled_samples = self.rng.choice(
                 labeled_samples_and_indexes,
                 size=len(labeled_samples_and_indexes),
                 replace=False,
             )
-            print("labeled_samples ", labeled_samples)
         else:
             shuffled_chunk_indices = {
                 group: indices[self.chunk_index_range[group]] for group, indices in self.valid_date_indices.items()
@@ -383,35 +382,24 @@ class AnemoiDataset(IterableDataset, ABC):
             labeled_samples = [
                 (str(group), int(i.item())) for group, inds in shuffled_chunk_indices.items() for i in inds
             ]
-        print("samples", labeled_samples)
 
         return labeled_samples
 
     def get_sample(self, index: tuple[str, int]) -> torch.Tensor:
-        LOGGER.info("Getting sample for index %s", index)
         group_name, i = index
         datasets_in_group = self.groups_dict[group_name]
         x = {}
-        LOGGER.info(f"group {group_name}")
-        print("index", i)
-        print("datasets in group", datasets_in_group)
-        print("ALL GROUPS", self.groups_dict)
         for name in datasets_in_group:
             dataset = self.data_readers[name]
-            print("dataset", name)
             time_step = offset_time_indices(int(i), self.relative_date_indices[name])
-            print("time step", i)
             if self.shard_shapes is not None and self.shard_shapes[name] is not None:
                 start, end = get_partition_range(self.shard_shapes[name], self.reader_group_rank)
                 grid_indices = slice(start, end)
             else:
                 grid_indices = slice(None)
-            print("grid indices", grid_indices)
+            grid_indices = slice(None)
             grid_indices = slice(None)
             x[name] = dataset.get_sample(time_step, grid_indices)
-        print('dataset names', x.keys())
-        print("dataset shapes", [val.shape for val in x.values()])
-        LOGGER.info(f"dataset name {x.keys()} dataset shape {x[list(x.keys())[0]].shape}")
         return x
 
     def __iter__(self) -> None:
@@ -435,7 +423,6 @@ class AnemoiDataset(IterableDataset, ABC):
             self.model_comm_group_rank,
             self.sample_comm_group_id,
         )
-        LOGGER.info(f"shuffled_chunk_indices {shuffled_chunk_indices}")
 
         for i in shuffled_chunk_indices:
             LOGGER.debug(

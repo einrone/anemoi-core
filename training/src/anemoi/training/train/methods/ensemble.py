@@ -76,8 +76,6 @@ class EnsembleTraining(BaseTrainingModule):
         self.model_comm_group_size = config.system.hardware.num_gpus_per_model
         num_gpus_per_model = config.system.hardware.num_gpus_per_model
         num_gpus_per_ensemble = config.system.hardware.num_gpus_per_ensemble
-        print("Number of gpus per member", num_gpus_per_ensemble)
-        print("Number of gpus per model", num_gpus_per_model)
 
         assert num_gpus_per_ensemble % num_gpus_per_model == 0, (
             "Invalid ensemble vs. model size GPU group configuration: "

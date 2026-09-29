@@ -184,7 +184,6 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         else:
             self.graph_data = graph_data.to(self.device)
         self.dataset_names = list(data_indices.keys())
-        print("dataset names", self.dataset_names)
 
         # Create output_mask dictionary for each dataset
         self.output_mask = {
@@ -194,8 +193,9 @@ class BaseTrainingModule(pl.LightningModule, ABC):
 
         # Handle supporting_arrays merge with all output masks
         combined_supporting_arrays = supporting_arrays.copy()
-        for dataset_name, mask in self.output_mask.items():
-            combined_supporting_arrays[dataset_name].update(mask.supporting_arrays)
+        combined_supporting_arrays[list(combined_supporting_arrays.keys())[0]].update(self.output_mask[list(self.output_mask.keys())[0]].supporting_arrays)
+        # for dataset_name, mask in self.output_mask.items():
+        #     combined_supporting_arrays[dataset_name].update(mask.supporting_arrays)
 
         self.n_step_input = self.task.num_input_timesteps
         self.n_step_output = self.task.num_output_timesteps
@@ -226,8 +226,10 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         self.val_metric_ranges = {}  # dict of dict of lists
         self._scaling_values_log = {}  # dict of dict[str, float]
         self.shard_sizes, self.grid_sizes = {}, {}
-        self.loss = torch.nn.ModuleDict()
-        self.metrics = torch.nn.ModuleDict()
+        # Use plain dicts instead of ModuleDict to keep loss/metrics on CPU and only move active ones to GPU
+        self.loss = {}  # dict[str, loss module]
+        self.metrics = {}  # dict[str, metrics module]
+        self._current_gpu_dataset = None  # track which dataset's loss/metrics are on GPU
         
         reader_group_size = self.config.dataloader.read_group_size
         dataset_variable_groups = get_multiple_datasets_config(self.config.training.variable_groups)
@@ -243,15 +245,13 @@ class BaseTrainingModule(pl.LightningModule, ABC):
             self.target_dataset_names.append(dataset_name)
 
             fused = uses_fused_dataset_graph(self._graph_data_dict[self.dataset_names[0]], self.dataset_names)
-            print("fused", fused)
             data_node_name = dataset_name if fused else DEFAULT_DATASET_NAME
-            print("data node name", data_node_name)
             graph = self._graph_data_dict[dataset_name]
 
             # Create dataset-specific metadata extractor
             metadata_extractor = ExtractVariableGroupAndLevel(
                 variable_groups=dataset_variable_groups[dataset_name],
-                metadata_variables=metadata["dataset"][dataset_name].get("variables_metadata"),
+                metadata_variables=metadata["dataset"][list(metadata["dataset"].keys())[0]].get("variables_metadata"),
             )
 
             dataset_scalers, dataset_updating_scalars = create_scalers(
@@ -259,9 +259,9 @@ class BaseTrainingModule(pl.LightningModule, ABC):
                 data_indices=data_indices[dataset_name],
                 task=self.task,
                 graph_data=graph,
-                statistics=statistics[dataset_name],
+                statistics=statistics[list(statistics.keys())[0]],
                 statistics_tendencies=(
-                    statistics_tendencies[dataset_name] if statistics_tendencies is not None else None
+                    statistics_tendencies[list(statistics_tendencies.keys())[0]] if statistics_tendencies is not None else None
                 ),
                 metadata_extractor=metadata_extractor,
                 nodes_name=data_node_name,
@@ -320,9 +320,17 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         self.model_comm_group = None
         self.reader_groups = None
 
+        reader_group_size = self.config.dataloader.read_group_size
 
-
-        
+        self.shard_sizes, self.grid_sizes = {}, {}
+        for dataset_name in self.dataset_names:
+            self.grid_sizes[dataset_name] = self._graph_data_dict[
+                dataset_name
+            ]["data"]["x"].shape[0]  # TODO(Mario): Replace by dataset.grid_size
+            self.shard_sizes[dataset_name] = get_balanced_partition_sizes(
+                self.grid_sizes[dataset_name],
+                reader_group_size,
+            )
 
         self.grid_dim = -2
 
@@ -473,9 +481,7 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         #     dataset_name: data_indices.name_to_index
         #     for dataset_name, data_indices in checkpoint["hyper_parameters"]["data_indices"].items()
         # }
-        self._ckpt_model_name_to_index = {}
-        for dataset in self.dataset_names:
-            self._ckpt_model_name_to_index[dataset] = checkpoint["hyper_parameters"]["data_indices"]
+        self._ckpt_model_name_to_index = checkpoint["hyper_parameters"]["data_indices"]
 
         # Extract variables_metadata for unit compatibility check
         self._ckpt_variables_metadata = extract_variables_metadata_from_checkpoint(
@@ -779,10 +785,11 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         """
         assert isinstance(y_pred, dict), "y_pred must be a dict keyed by dataset name"
         assert isinstance(y, dict), "y must be a dict keyed by dataset name"
-        print("ypred keys", y_pred.keys())
         # Prepare tensors for loss/metrics computation
         total_loss, metrics_next, y_preds = None, {}, {}
         for dataset_name in y_pred.keys():
+            # Move only this dataset's loss/metrics to GPU to save memory
+            self._ensure_loss_metrics_on_gpu(dataset_name)
             dataset_loss, dataset_metrics, y_preds[dataset_name] = self.compute_dataset_loss_metrics(
                 y_pred[dataset_name],
                 y[dataset_name],
@@ -805,6 +812,35 @@ class BaseTrainingModule(pl.LightningModule, ABC):
                 metrics_next[f"{dataset_name}_{metric_name}"] = metric_value
 
         return total_loss, metrics_next, y_preds
+
+    def _ensure_loss_metrics_on_gpu(self, dataset_name: str) -> None:
+        """Move loss and metrics for the given dataset to GPU, and move others off GPU if needed.
+        
+        This saves memory when using many datasets by keeping only the active dataset's
+        loss/metrics on the GPU.
+        
+        Parameters
+        ----------
+        dataset_name : str
+            Name of the dataset to ensure is on GPU
+        """
+        if self._current_gpu_dataset == dataset_name:
+            return  # Already on GPU
+        
+        # Move the previous dataset's loss/metrics off GPU if any
+        if self._current_gpu_dataset is not None:
+            if self._current_gpu_dataset in self.loss:
+                self.loss[self._current_gpu_dataset] = self.loss[self._current_gpu_dataset].cpu()
+            if self._current_gpu_dataset in self.metrics:
+                self.metrics[self._current_gpu_dataset] = self.metrics[self._current_gpu_dataset].cpu()
+        
+        # Move the new dataset's loss/metrics to GPU
+        if dataset_name in self.loss:
+            self.loss[dataset_name] = self.loss[dataset_name].to(self.device)
+        if dataset_name in self.metrics:
+            self.metrics[dataset_name] = self.metrics[dataset_name].to(self.device)
+        
+        self._current_gpu_dataset = dataset_name
 
     def on_after_batch_transfer(self, batch: dict[str, torch.Tensor], _: int) -> dict[str, torch.Tensor]:
         """Assemble batch after transfer to GPU by gathering the batch shards if needed.
@@ -852,7 +888,6 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         assert isinstance(batch, dict), "batch must be a dict keyed by dataset name"
         self.grid_shard_sizes = {}
         self.grid_shard_slice = {}
-        print("dataset", batch.keys())
 
         for dataset_name in batch:
             if self.keep_batch_sharded and self.model_comm_group_size > 1:
@@ -899,7 +934,7 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         """
         assert isinstance(batch, dict), "batch must be a dict keyed by dataset name"
         for dataset_name in batch:
-            batch[dataset_name] = self.model.pre_processors[dataset_name](batch[dataset_name])  # normalized in-place
+            batch[dataset_name] = self.model.pre_processors[list(self.model.pre_processors.keys())[0]](batch[dataset_name])  # normalized in-place
         return batch
 
     def _prepare_loss_scalers(self) -> None:
@@ -977,7 +1012,7 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         metrics = {}
 
         # Handle multi-dataset case for post-processors
-        post_processor = self.model.post_processors[dataset_name]
+        post_processor = self.model.post_processors[list(self.model.post_processors.keys())[0]]
         metrics_dict = self.metrics[dataset_name]
         val_metric_ranges = self.val_metric_ranges[dataset_name]
 
@@ -1043,6 +1078,7 @@ class BaseTrainingModule(pl.LightningModule, ABC):
         )
 
         self.task.log_extra(logger=self.log, logger_enabled=self.logger_enabled)
+        del batch
 
         return train_loss
 

@@ -96,8 +96,6 @@ class BaseAnemoiReader:
             msg = "Either dataset or dataset_config must be provided."
             raise ValueError(msg)
         LOGGER.info(f"opening dataset {_normalize_dataset_config(source)}")
-        print("start", start)
-        print("end", end)
         self.source = source
         self.data = open_dataset(_normalize_dataset_config(source))
 
@@ -198,11 +196,7 @@ class BaseAnemoiReader:
     ) -> torch.Tensor:
         """Get a sample from the dataset."""
         
-        LOGGER.info(f"data without sharding {self.data[time_indices, :, :, :].shape}")
-        LOGGER.info(f"opening dataset {self.source}")
-        LOGGER.info(f"Normalized {_normalize_dataset_config(self.source)}")
         if isinstance(grid_shard_indices, slice):
-            print("grid shard indices", grid_shard_indices)
             # Load only shards into CPU memory
             x = self.data[time_indices, :, :, grid_shard_indices]
 
@@ -210,7 +204,6 @@ class BaseAnemoiReader:
             # Load full grid in CPU memory, select grid_shard after
             # Note that anemoi-datasets currently doesn't support slicing + indexing
             # in the same operation.
-            print("grid shard indices", len(grid_shard_indices))
 
             x = self.data[time_indices, :, :, :]
             x = x[..., grid_shard_indices]  # select the grid shard

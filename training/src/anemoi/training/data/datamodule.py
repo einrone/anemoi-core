@@ -100,7 +100,7 @@ class AnemoiDatasetsDataModule(pl.LightningDataModule):
         indices = {}
         data_config = get_multiple_datasets_config(self.config.data)
         for dataset_name in self.dataset_names:
-            name_to_index = self.ds_train.name_to_index[dataset_name]
+            name_to_index = self.ds_train.name_to_index[list(self.ds_train.name_to_index.keys())[0]]
             # Get dataset-specific data config
             indices[dataset_name] = IndexCollection(data_config[dataset_name], name_to_index)
         return indices
