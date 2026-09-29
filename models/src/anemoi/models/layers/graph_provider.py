@@ -787,7 +787,7 @@ class _GraphFileDataset(Dataset):
     def __len__(self) -> int:
         return len(self.paths)
 
-    def __getitem__(self, name: int) -> HeteroData:
+    def __getitem__(self, name: str) -> HeteroData:
         """Load and return the graph object at *name*."""
         path = self.paths[name]
         LOGGER.info("loading graph from path: %s", path)

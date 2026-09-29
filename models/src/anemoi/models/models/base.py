@@ -167,7 +167,6 @@ class BaseGraphModel(nn.Module):
             self.output_dim[dataset_name] = self._calculate_output_dim(dataset_name)
 
     def _calculate_input_dim(self, dataset_name: str) -> int:
-        print(f"dataset {dataset_name} has {self.n_step_input} input steps times {self.num_input_channels[dataset_name]} input channels plus {self.node_attributes.attr_ndims[dataset_name]} node attribute dimensions")
         return self.n_step_input * self.num_input_channels[dataset_name] + self.node_attributes.attr_ndims[dataset_name]
 
     def _calculate_input_dim_latent(self, dataset_name) -> int:
@@ -288,14 +287,13 @@ class BaseGraphModel(nn.Module):
         else:
             self._graph_data_dict = self._graph_data
         fused = uses_fused_dataset_graph(self._graph_data_dict[self.dataset_names[0]], self.dataset_names)
-        print("fused", fused)
         for dataset_name in self.dataset_names:
             data_node_name = dataset_name if fused else DEFAULT_DATASET_NAME
             self.residual[dataset_name] = instantiate(
                 residual_config,
                 graph=self._graph_data_dict,
                 data_node_name=data_node_name,
-                statistics=self.statistics[dataset_name],
+                statistics=self.statistics[list(self.statistics.keys())[0]],
                 data_indices=self.data_indices[dataset_name],
                 dataset_name=dataset_name,
             )
@@ -393,8 +391,6 @@ class BaseGraphModel(nn.Module):
         dict[str, torch.Tensor]
             Model output (after post-processing)
         """
-        print("Batch in predicion step of base graph model", batch.keys())
-        print(batch[list(batch.keys())[0]].shape)
         with torch.no_grad():
             dataset_names = list(batch.keys())
 

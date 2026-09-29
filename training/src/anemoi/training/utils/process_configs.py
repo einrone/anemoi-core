@@ -170,13 +170,13 @@ class ProcessConfigs:
                 filename = lines.strip("\n")
                 key = filename.split(".")[0]
                 splitted = lines.split("_")
-                # if lines.endswith("v2.zarr"):
-                # end = splitted[-1].split("-")[0]
-                # start = splitted[-2]
-                # else:
-                start, end = splitted[1:3]
-                start = f"{start[:4]}-{start[4:6]}-{start[6:8]}"
-                end = f"{end[:4]}-{end[4:6]}-{end[6:8]}"
+                if "v2.zarr" in splitted[-1]:
+                    end = splitted[-1].split("-")[0]
+                    start = splitted[-2]
+                else:
+                    start, end = splitted[1:3]
+                    start = f"{start[:4]}-{start[4:6]}-{start[6:8]}"
+                    end = f"{end[:4]}-{end[4:6]}-{end[6:8]}"
                 directory = base_path + filename
                 hecto_dirs[key] = (directory, start, end)
             return hecto_dirs
@@ -210,11 +210,6 @@ def main(config: DictConfig) -> None:
     pc = ProcessConfigs(base_config=config, hectometric=True)
     # pc.process
     config = pc.update()
-    # print("config after processing", config)
-    print("DATALOADER CONFIG:")
-    print(config["dataloader"])
-    # print("DATA CONFIG:")
-    # print(config["data"])
 
 
 if __name__ == "__main__":

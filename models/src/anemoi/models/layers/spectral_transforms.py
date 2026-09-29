@@ -58,6 +58,7 @@ class FFT2D(SpectralTransform):
         patch_size: tuple[int, int] | None = None,
         patch_stride: tuple[int, int] | None = None,
         patch_padding: bool = False,
+        fft_batch_size: int = 1,
         **kwargs,
     ) -> None:
         """2D FFT Transform.
@@ -79,6 +80,8 @@ class FFT2D(SpectralTransform):
         patch_padding: bool
             If True, allow non-divisible `(y_dim, x_dim)` by zero-padding on the
             bottom/right edges before patch extraction.
+        fft_batch_size : int
+            Number of 2D fields transformed per FFT call. Smaller values reduce peak memory usage.
         """
         super().__init__()
 
@@ -87,6 +90,9 @@ class FFT2D(SpectralTransform):
         self.patch_size = patch_size
         self.patch_stride = patch_stride or patch_size
         self.patch_padding = patch_padding
+        if fft_batch_size <= 0:
+            raise ValueError("fft_batch_size must be strictly positive")
+        self.fft_batch_size = fft_batch_size
         self.patch_pad_y = 0
         self.patch_pad_x = 0
         nodes_slice = nodes_slice or (0, None)  # we don't want einops to silently fail
@@ -155,10 +161,20 @@ class FFT2D(SpectralTransform):
             ) from e
 
         if self.patch_size is None:
-            fft = torch.fft.fft2(data, dim=(-2, -3), norm="forward")
+            lead_shape = data.shape[:-3] #(2, 3)
+            var = data.shape[-1] #5
+            fft_input = einops.rearrange(data, "... y x v -> (... v) y x") #(2,3,5,4,3))
+            fft = torch.stack(
+                [
+                    torch.abs(torch.fft.fft2(chunk, dim=(-2, -1), norm="forward"))
+                    for chunk in fft_input.split(self.fft_batch_size)
+                ],
+                dim=0,
+            )
             if self.apply_filter:
-                fft *= self.filter.to(device=data.device, dtype=data.dtype)
-            return fft
+                fft *= self.filter.squeeze(-1).to(device=data.device, dtype=data.dtype)
+            fft = fft.reshape(*lead_shape, var, self.y_dim, self.x_dim) # (2, 5, 12, 5)
+            return einops.rearrange(fft, "... v y x -> ... y x v") #(2, )
 
         patch_y, patch_x = self.patch_size
         stride_y, stride_x = self.patch_stride

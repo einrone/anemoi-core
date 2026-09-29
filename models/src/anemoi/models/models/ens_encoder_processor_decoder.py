@@ -95,9 +95,6 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
             node_attributes_data = shard_tensor(node_attributes_data, 0, grid_shard_sizes, model_comm_group)
 
         # add data positional info (lat/lon)
-        print("dataset name", dataset_name)
-        print("x shape", x.shape)
-        print("node attributes data", node_attributes_data.shape)
         x_data_latent = torch.cat(
             (
                 einops.rearrange(x, "batch time ensemble grid vars -> (batch ensemble grid) (time vars)"),
@@ -109,10 +106,7 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
 
         if self.condition_on_residual:
             # x_skip_cond = x_skip[:, 0] if x_skip.ndim == 5 else x_skip
-            print("shape residual connection", x_skip.shape)
-            print("x_data_latent", x_data_latent.shape)
             x_skip = x_skip[..., self._internal_input_idx[dataset_name]]
-            print("x_skip only prognstic vars", x_skip)
             x_data_latent = torch.cat(
                 (
                     x_data_latent,
@@ -211,9 +205,6 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
         
        
         for dataset_name in dataset_names:
-            print("DATASET NAME", dataset_name)
-            print("dataset shape", x[dataset_name].shape)
-            print("Device from which the sample is from: ", x[dataset_name].device)
 
             x_data_latent, x_skip, shard_sizes_data = self._assemble_input(
                 x[dataset_name],
@@ -226,9 +217,7 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
             x_skip_dict[dataset_name] = x_skip
             shard_sizes_data_dict[dataset_name] = shard_sizes_data
 
-            encoder_edge_attr, encoder_edge_index, enc_edge_shard_sizes = self.encoder_graph_provider[
-                dataset_name
-            ].get_edges(
+            encoder_edge_attr, encoder_edge_index, enc_edge_shard_sizes = self.encoder_graph_provider.get_edges(
                 batch_size=batch_ens_size,
                 model_comm_group=model_comm_group,
                 device=x[dataset_name].device,
@@ -238,7 +227,7 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
             # Calling the latlons of the processor grid 
             x_hidden_latent = self.node_attributes(self._graph_name_hidden + "_" + dataset_name, batch_size=batch_ens_size)
             shard_sizes_hidden = get_shard_sizes(x_hidden_latent, 0, model_comm_group)
-            print("shard sizes hidden:", shard_sizes_hidden)
+            
             x_hidden_latent = shard_tensor(x_hidden_latent, 0, shard_sizes_hidden, model_comm_group)
             
 
@@ -266,7 +255,6 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
 
             # Combine all dataset latents
             x_latent = sum(dataset_latents.values())
-            print("getting num nodes from", self._graph_name_hidden + "_" + dataset_name)
             x_latent_proc, latent_noise = self.noise_injector(
                 x=x_latent,
                 batch_size=batch_size,
@@ -276,7 +264,7 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
                 model_comm_group=model_comm_group,
             )
 
-            processor_edge_attr, processor_edge_index, proc_edge_shard_sizes = self.processor_graph_provider[dataset_name].get_edges(
+            processor_edge_attr, processor_edge_index, proc_edge_shard_sizes = self.processor_graph_provider.get_edges(
                 batch_size=batch_ens_size,
                 model_comm_group=model_comm_group,
                 device=x[dataset_name].device,
@@ -300,9 +288,7 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
 
             x_out_dict = {}
             # Compute decoder edges using updated latent representation
-            decoder_edge_attr, decoder_edge_index, dec_edge_shard_sizes = self.decoder_graph_provider[
-                dataset_name
-            ].get_edges(
+            decoder_edge_attr, decoder_edge_index, dec_edge_shard_sizes = self.decoder_graph_provider.get_edges(
                 batch_size=batch_ens_size,
                 model_comm_group=model_comm_group,
                 device=x[dataset_name].device,
@@ -334,4 +320,5 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
                 dtype=x[dataset_name].dtype,
                 dataset_name=dataset_name,
             )
+
         return x_out_dict

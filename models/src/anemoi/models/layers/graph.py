@@ -96,7 +96,7 @@ class NamedNodesAttributes(nn.Module):
     def register_coordinates(self, name: str, node_coords: Tensor) -> None:
         """Register coordinates."""
         sin_cos_coords = torch.cat([torch.sin(node_coords), torch.cos(node_coords)], dim=-1)
-        self.register_buffer(f"latlons_{name}", sin_cos_coords, persistent=True)
+        self.register_buffer(f"latlons_{name}", sin_cos_coords, persistent=False)
 
     def get_coordinates(self, name: str) -> Tensor:
         """Return original coordinates."""

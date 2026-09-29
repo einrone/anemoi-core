@@ -115,7 +115,7 @@ graph:
 
 dataloader:
   hectometric: True
-  hectometric_dataset_training: /leonardo_work/DestE_340_26/users/sbuurman/MD-PR/hectometric_txt_files/hectometric_1.txt
+  hectometric_dataset_training: /leonardo_work/DestE_340_26/users/sbuurman/MD-PR/hectometric_txt_files/hectometric_all.txt
   hectometric_dataset_validation: /leonardo_work/DestE_340_26/users/sbuurman/temp/anemoi-core/test_hectometric/hectometric_mini.txt
   hectometric_dataset_base_path: /leonardo_work/DestE_340_26/users/mvangind/hecto_decumulation/hecto_decumulated/
   training:
@@ -238,17 +238,17 @@ model:
 training:
   num_sanity_val_steps: 0
   # No transfer learning for now, just train from scratch
-  run_id:
+  run_id: 4c7c373ced704d5db7bbf21668f4ccdc #restart variogram checkpoint 333 iters bs 1
   #84de27676b254ef39f15210dec79551a
   #467ff6a23a454a338838b3246b520d11
-  fork_run_id:
+  fork_run_id: #ea89f0993f7c4ac791804c713f70a00e #variogram checkpoint
   #51e225bccd9143f9bf12ed251a8f00ed
   #51e225bccd9143f9bf12ed251a8f00ed
   # 4e0cfed768bc445c9d88a3d450e24ec6
   #1f404692ab324b3b98c9c4f86274814f #a088b36da03241d58f2dd24a462fdbba
   #51e225bccd9143f9bf12ed251a8f00ed # pre-trained checkpoint on km-scale data (with gating)
-  transfer_learning: False
-  load_weights_only: False
+  transfer_learning: True
+  load_weights_only: True
   max_epochs: null
   max_steps: 9000
   lr:
@@ -295,4 +295,4 @@ training:
             y_dim: 1489
             scalers: ['pressure_level', 'general_variable', 'nan_mask_weights', "node_weights"]
         scalers: ['*']
-        loss_weights: [1.0, 1.0]
+        loss_weights: [1.0, 0.01]

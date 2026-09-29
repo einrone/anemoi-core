@@ -39,26 +39,28 @@ class AnemoiModelEncProcDec(BaseGraphModel):
         # Encoder data -> hidden
         self.encoder_graph_provider = torch.nn.ModuleDict()
         # idea: _graph_data can be a dictionary of dataset names with data paths, so that the correct dataset can be loaded
-        for dataset_name in self.dataset_names:
-            encoder_config = model_config.model.encoders[self.dataset2encoder[dataset_name]]
-            # Create graph providers
-            self.encoder_graph_provider[dataset_name] = create_graph_provider(
-                graph=(
-                    self._graph_data[(dataset_name, "to", self._graph_name_hidden)]
-                    if type(self._graph_data) is not PosixPath
-                    else self._graph_data
-                ),
-                edge_attributes=encoder_config.get("sub_graph_edge_attributes"),
-                src_size=(
-                    self.node_attributes.num_nodes[dataset_name] if type(self._graph_data) is not PosixPath else "data"
-                ),
-                dst_size=(
-                    self.node_attributes.num_nodes[self._graph_name_hidden]
-                    if type(self._graph_data) is not PosixPath
-                    else self._graph_name_hidden
-                ),
-                trainable_size=encoder_config.get("trainable_size", 0),
-            )
+        # for dataset_name in self.dataset_names:
+        # encoder_config = model_config.model.encoders[self.dataset2encoder[dataset_name]]
+
+        # Create graph providers
+        encoder_config = model_config.model.encoders[list(model_config.model.encoders.keys())[0]]
+        self.encoder_graph_provider = create_graph_provider(
+            graph=(self._graph_data
+                # self._graph_data[(dataset_name, "to", self._graph_name_hidden)]
+                # if type(self._graph_data) is not PosixPath
+                # else self._graph_data
+            ),
+            edge_attributes=encoder_config.get("sub_graph_edge_attributes"),
+            src_size=("data"
+                #self.node_attributes.num_nodes[dataset_name] if type(self._graph_data) is not PosixPath else "data"
+            ),
+            dst_size=(self._graph_name_hidden
+                # self.node_attributes.num_nodes[self._graph_name_hidden]
+                # if type(self._graph_data) is not PosixPath
+                # else self._graph_name_hidden
+            ),
+            trainable_size=encoder_config.get("trainable_size", 0),
+        )
 
         self.encoder = torch.nn.ModuleDict()
         for encoder_name, encoder_config in model_config.model.encoders.items():
@@ -73,68 +75,69 @@ class AnemoiModelEncProcDec(BaseGraphModel):
                 encoder_config.mapper,
                 _recursive_=False,  # Avoids instantiation of layer_kernels here
                 in_channels_src=encoder_in_channels_src[0],
-                in_channels_dst=self.input_dim_latent[dataset_name],
+                in_channels_dst=self.input_dim_latent[self.encoder2datasets[encoder_name][0]],
                 hidden_dim=self.num_channels,
-                edge_dim=self.encoder_graph_provider[self.encoder2datasets[encoder_name][0]].edge_dim,
+                edge_dim=self.encoder_graph_provider.edge_dim,
             )
 
         # Processor hidden -> hidden
-        self.processor_graph_provider = torch.nn.ModuleDict()
-        for dataset_name in self.dataset_names:
-            self.processor_graph_provider[dataset_name] = create_graph_provider(
-                graph=(
-                    self._graph_data[(self._graph_name_hidden, "to", self._graph_name_hidden)]
-                    if type(self._graph_data) is not PosixPath
-                    else self._graph_data
-                ),
-                edge_attributes=model_config.model.processor.get("sub_graph_edge_attributes"),
-                src_size=(
-                    self.node_attributes.num_nodes[self._graph_name_hidden]
-                    if type(self._graph_data) is not PosixPath
-                    else self._graph_name_hidden
-                ),
-                dst_size=(
-                    self.node_attributes.num_nodes[self._graph_name_hidden]
-                    if type(self._graph_data) is not PosixPath
-                    else self._graph_name_hidden
-                ),
-                trainable_size=model_config.model.processor.get("trainable_size", 0),
-            )
+        # self.processor_graph_provider = torch.nn.ModuleDict()
+        # for dataset_name in self.dataset_names:
+        self.processor_graph_provider = create_graph_provider(
+            graph=(self._graph_data
+                # self._graph_data[(self._graph_name_hidden, "to", self._graph_name_hidden)]
+                # if type(self._graph_data) is not PosixPath
+                # else self._graph_data
+            ),
+            edge_attributes=model_config.model.processor.get("sub_graph_edge_attributes"),
+            src_size=(self._graph_name_hidden
+                # self.node_attributes.num_nodes[self._graph_name_hidden]
+                # if type(self._graph_data) is not PosixPath
+                # else self._graph_name_hidden
+            ),
+            dst_size=(self._graph_name_hidden
+                # self.node_attributes.num_nodes[self._graph_name_hidden]
+                # if type(self._graph_data) is not PosixPath
+                # else self._graph_name_hidden
+            ),
+            trainable_size=model_config.model.processor.get("trainable_size", 0),
+        )
 
         self.processor = instantiate(
             model_config.model.processor,
             _recursive_=False,  # Avoids instantiation of layer_kernels here
             num_channels=self.num_channels,
-            edge_dim=self.processor_graph_provider[dataset_name].edge_dim,
+            edge_dim=self.processor_graph_provider.edge_dim,
         )
 
         # Decoder hidden -> data
-        self.decoder_graph_provider = torch.nn.ModuleDict()
-        for dataset_name in self.dataset_names:
-            if dataset_name not in self.target_datasets:
-                LOGGER.info(
-                    f"Dataset {dataset_name} is not part of the output as it doesn't have a corresponding decoder."
-                )
-                continue
+        # self.decoder_graph_provider = torch.nn.ModuleDict()
+        # for dataset_name in self.dataset_names:
+            # if dataset_name not in self.target_datasets:
+            #     LOGGER.info(
+            #         f"Dataset {dataset_name} is not part of the output as it doesn't have a corresponding decoder."
+            #     )
+            #     continue
 
-            decoder_config = model_config.model.decoders[self.dataset2decoder[dataset_name]]
-            self.decoder_graph_provider[dataset_name] = create_graph_provider(
-                graph=(
-                    self._graph_data[(self._graph_name_hidden, "to", dataset_name)]
-                    if type(self._graph_data) is not PosixPath
-                    else self._graph_data
-                ),
-                edge_attributes=decoder_config.get("sub_graph_edge_attributes"),
-                src_size=(
-                    self.node_attributes.num_nodes[self._graph_name_hidden]
-                    if type(self._graph_data) is not PosixPath
-                    else self._graph_name_hidden
-                ),
-                dst_size=(
-                    self.node_attributes.num_nodes[dataset_name] if type(self._graph_data) is not PosixPath else "data"
-                ),
-                trainable_size=decoder_config.get("trainable_size", 0),
-            )
+        # decoder_config = model_config.model.decoders[self.dataset2decoder[dataset_name]]
+        decoder_config = model_config.model.decoders[list(model_config.model.decoders.keys())[0]]
+        self.decoder_graph_provider = create_graph_provider(
+            graph=(self._graph_data
+                # self._graph_data[(self._graph_name_hidden, "to", dataset_name)]
+                # if type(self._graph_data) is not PosixPath
+                # else self._graph_data
+            ),
+            edge_attributes=decoder_config.get("sub_graph_edge_attributes"),
+            src_size=(self._graph_name_hidden
+                # self.node_attributes.num_nodes[self._graph_name_hidden]
+                # if type(self._graph_data) is not PosixPath
+                # else self._graph_name_hidden
+            ),
+            dst_size=("data"
+                # self.node_attributes.num_nodes[dataset_name] if type(self._graph_data) is not PosixPath else "data"
+            ),
+            trainable_size=decoder_config.get("trainable_size", 0),
+        )
         self.decoder = torch.nn.ModuleDict()
         for decoder_name, decoder_config in model_config.model.decoders.items():
             decoder_in_channels_dst = [self.target_dim[d] for d in self.decoder2datasets[decoder_name]]
@@ -155,7 +158,7 @@ class AnemoiModelEncProcDec(BaseGraphModel):
                 in_channels_dst=decoder_in_channels_dst[0],
                 hidden_dim=self.num_channels,
                 out_channels_dst=decoder_output_channels_dst[0],
-                edge_dim=self.decoder_graph_provider[self.decoder2datasets[encoder_name][0]].edge_dim,
+                edge_dim=self.decoder_graph_provider.edge_dim,
             )
 
     def _assemble_input(

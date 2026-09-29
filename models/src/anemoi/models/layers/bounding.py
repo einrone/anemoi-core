@@ -389,6 +389,6 @@ def build_boundings(
     bounding_modules = nn.ModuleDict()
     for dataset_name, dataset_indices in data_indices.items():
         bounding_modules[dataset_name] = _build_dataset_boundings(
-            model_config, dataset_indices, statistics[dataset_name]
+            model_config, dataset_indices, statistics[list(statistics.keys())[0]]
         )
     return bounding_modules

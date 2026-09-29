@@ -116,47 +116,110 @@ class CRPS(BaseLoss):
         assert ens_size > 1, "Ensemble size must be greater than 1."
 
         if backend == "naive":
-            return self._kernel_crps_naive(preds, targets, alpha)
+            return self._kernel_crps_chunked(preds, targets, alpha)
         if backend == "stable":
             return self._kernel_crps_stable(preds, targets, alpha)
 
         msg = f"Unknown CRPS backend {backend!r}. Expected one of: 'naive', 'stable'."
         raise ValueError(msg)
+    
+    def _kernel_crps_chunked(
+        self,
+        preds: torch.Tensor,
+        targets: torch.Tensor,
+        alpha: float,
+        chunk_size: int = 1024,
+    ) -> torch.Tensor:
+        """Memory-efficient CRPS using spatial chunking for very large latlon dimensions.
+        
+        Parameters
+        ----------
+        preds : torch.Tensor
+            Predicted ensemble, shape (batch_size, n_out_steps, n_vars, latlon, ens_size).
+        targets : torch.Tensor
+            Ground truth, shape (batch_size, n_out_steps, n_vars, latlon).
+        alpha : float
+            CRPS alpha parameter.
+        chunk_size : int
+            Number of spatial points to process per chunk.
+            
+        Returns
+        -------
+        torch.Tensor
+            CRPS values with shape (batch_size, n_out_steps, n_vars, latlon).
+        """
+        latlon_dim = preds.shape[-2]
+        result = []
+        
+        for start_idx in range(0, latlon_dim, chunk_size):
+            end_idx = min(start_idx + chunk_size, latlon_dim)
+            preds_chunk = preds[..., start_idx:end_idx, :]
+            targets_chunk = targets[..., start_idx:end_idx]
+            
+            crps_chunk = self._kernel_crps_naive(preds_chunk, targets_chunk, alpha)
+            result.append(crps_chunk)
+            torch.cuda.empty_cache()
+        
+        return torch.cat(result, dim=-1)
 
     @staticmethod
     def _kernel_crps_naive(preds: torch.Tensor, targets: torch.Tensor, alpha: float) -> torch.Tensor:
         """CRPS formulation using a simple loop over unordered ensemble-member pairs."""
         ens_size = preds.shape[-1]
+        torch.cuda.empty_cache()
 
-        mae = torch.mean(torch.abs(targets[..., None] - preds), dim=-1)
+        # Compute MAE more efficiently - avoid expanding targets unnecessarily
+        # Reshape for efficient computation
+        original_shape = preds.shape
+        preds_flat = preds.reshape(-1, ens_size)
+        targets_flat = targets.reshape(-1, 1)
+        
+        mae_flat = torch.mean(torch.abs(targets_flat - preds_flat), dim=-1)
+        mae = mae_flat.reshape(original_shape[:-1])
+        
         coef = -(alpha / (ens_size * (ens_size - 1)) + (1.0 - alpha) / (ens_size**2))
 
         ens_var = torch.zeros_like(mae)
+        # Accumulate pairwise differences in chunks to save memory
         for i in range(ens_size - 1):
-            ens_var += torch.sum(torch.abs(preds[..., i].unsqueeze(-1) - preds[..., i + 1 :]), dim=-1)
+            pred_i = preds[..., i]
+            for j in range(i + 1, ens_size):
+                pred_j = preds[..., j]
+                ens_var += torch.abs(pred_i - pred_j)
+                del pred_j
+        
+        # Normalize by pair count
+        ens_var = ens_var / (ens_size * (ens_size - 1) / 2)
+        torch.cuda.empty_cache()
 
         return mae + coef * ens_var
 
     @staticmethod
     def _kernel_crps_stable(preds: torch.Tensor, targets: torch.Tensor, alpha: float) -> torch.Tensor:
-        """CRPS formulation materializing pairwise tensors for the all-pairs formulation."""
+        """CRPS formulation using numerically stable computation without materializing full pairwise tensors."""
         ens_size = preds.shape[-1]
 
         epsilon = (1.0 - alpha) / ens_size
-
-        var = torch.abs(preds.unsqueeze(dim=-1) - preds.unsqueeze(dim=-2))
-        diag = torch.eye(ens_size, dtype=torch.bool, device=preds.device)
-        err_r = einops.repeat(
-            torch.abs(preds - targets.unsqueeze(dim=-1)),
-            "batch t var latlon ens -> batch t var latlon n ens",
-            n=ens_size,
-        )
-
-        mem_err = err_r * ~diag
-        mem_err_transpose = mem_err.transpose(-1, -2)
-
         coef = 1.0 / (2.0 * ens_size * (ens_size - 1))
-        return coef * torch.sum(mem_err + mem_err_transpose - (1 - epsilon) * var, dim=(-1, -2))
+        
+        # Compute error term: |ensemble - target|
+        # Shape: (batch, t, var, latlon, ens_size)
+        abs_errors = torch.abs(preds - targets.unsqueeze(dim=-1))
+        
+        # Accumulate result without materializing full pairwise tensors
+        result = torch.zeros(preds.shape[:-1], dtype=preds.dtype, device=preds.device)
+        
+        # Compute pairwise differences and accumulate
+        for i in range(ens_size):
+            for j in range(ens_size):
+                if i != j:
+                    # |pred_i - pred_j|
+                    pairwise_diff = torch.abs(preds[..., i] - preds[..., j])
+                    # error_i + error_j - coeff * |pred_i - pred_j|
+                    result += abs_errors[..., i] + abs_errors[..., j] - (1 - epsilon) * pairwise_diff
+                    del pairwise_diff
+        
+        return coef * result
 
     def forward(
         self,
@@ -180,12 +243,12 @@ class CRPS(BaseLoss):
 
         y_target = einops.rearrange(y_target, "bs t latlon v -> bs t v latlon")
         y_pred = einops.rearrange(y_pred, "bs t e latlon v -> bs t v latlon e")
-
+        
         if self.no_autocast:
             with torch.amp.autocast(device_type=y_pred.device.type, enabled=False):
-                crps = self._kernel_crps(y_pred, y_target)
+                crps = self._kernel_crps(y_pred, y_target, backend="naive")
         else:
-            crps = self._kernel_crps(y_pred, y_target)
+            crps = self._kernel_crps(y_pred, y_target, backend="naive")
 
         crps = einops.rearrange(crps, "bs t v latlon -> bs t 1 latlon v")
         crps = self.scale(crps, scaler_indices, without_scalers=without_scalers, grid_shard_slice=grid_shard_slice)

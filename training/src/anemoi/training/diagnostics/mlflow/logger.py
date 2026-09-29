@@ -694,9 +694,9 @@ class BaseAnemoiMLflowLogger(MLFlowLogger, ABC):
             expanded_params,
             delimiter=".",
         )  # Flatten dict with '.' to not break API queries
-
         if clean_params:
-            expanded_params = clean_config_params(expanded_params)
+            # expanded_params = clean_config_params(expanded_params)
+            expanded_params = {}
 
         LOGGER.info("Logging %s parameters", len(expanded_params))
         if len(expanded_params) > max_params_length:
