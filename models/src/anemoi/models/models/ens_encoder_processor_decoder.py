@@ -9,6 +9,7 @@
 
 
 import logging
+from pathlib import PosixPath
 from typing import Optional
 
 import einops
@@ -56,7 +57,8 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
 
     def _build_networks(self, model_config: DotDict) -> None:
         super()._build_networks(model_config)
-
+        if self._graph_data is not PosixPath:
+            self._graph_data_dict = {"data": self._graph_data}
         self.noise_injector = instantiate(
             model_config.model.noise_injector,
             _recursive_=False,
@@ -202,8 +204,7 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
         x_skip_dict = {}
         x_data_latent_dict = {}
         shard_sizes_data_dict = {}
-        
-       
+
         for dataset_name in dataset_names:
 
             x_data_latent, x_skip, shard_sizes_data = self._assemble_input(
@@ -224,12 +225,13 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
                 graph_name=dataset_name,
             )
 
-            # Calling the latlons of the processor grid 
-            x_hidden_latent = self.node_attributes(self._graph_name_hidden + "_" + dataset_name, batch_size=batch_ens_size)
+            # Calling the latlons of the processor grid
+            x_hidden_latent = self.node_attributes(
+                self._graph_name_hidden + "_" + dataset_name, batch_size=batch_ens_size
+            )
             shard_sizes_hidden = get_shard_sizes(x_hidden_latent, 0, model_comm_group)
-            
+
             x_hidden_latent = shard_tensor(x_hidden_latent, 0, shard_sizes_hidden, model_comm_group)
-            
 
             enc_shard_info = BipartiteGraphShardInfo(
                 src_nodes=shard_sizes_data_dict[dataset_name],  # None if not sharded
@@ -250,8 +252,6 @@ class AnemoiEnsModelEncProcDec(AnemoiModelEncProcDec):
             )
             x_data_latent_dict[dataset_name] = x_data_latent
             dataset_latents[dataset_name] = x_latent
-
-             
 
             # Combine all dataset latents
             x_latent = sum(dataset_latents.values())

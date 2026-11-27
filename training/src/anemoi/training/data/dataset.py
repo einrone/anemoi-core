@@ -55,7 +55,7 @@ class AnemoiDataset(IterableDataset, ABC):
             Shuffle batches, by default True
         """
         self.data_readers = data_readers
-        self.sample_data_reader_name = list(self.data_readers.keys())[0]
+        self.sample_data_reader_name = next(iter(self.data_readers.keys()))
         self.sample_data_reader = self.data_readers[self.sample_data_reader_name]
         self.shuffle = shuffle
         self.label = label
@@ -128,12 +128,9 @@ class AnemoiDataset(IterableDataset, ABC):
 
     def _collect(self, attr_name: str) -> dict:
         """Helper method to collect attributes from all data readers."""
-        # return {name: getattr(dataset, attr_name) for name, dataset in self.data_readers.items()}
-        if attr_name is "field_shape":
+        if attr_name == "field_shape":
             return {name: getattr(dataset, attr_name) for name, dataset in self.data_readers.items()}
-        else:
-            return {self.sample_data_reader_name: getattr(self.sample_data_reader, attr_name)}
-            
+        return {self.sample_data_reader_name: getattr(self.sample_data_reader, attr_name)}
 
     @cached_property
     def statistics(self) -> dict[str, dict]:
@@ -236,7 +233,6 @@ class AnemoiDataset(IterableDataset, ABC):
             self.sample_comm_group_id,
             self.sample_comm_num_groups,
         )
-        
 
     def set_ens_comm_group_info(
         self,
@@ -274,11 +270,12 @@ class AnemoiDataset(IterableDataset, ABC):
             self.sample_comm_group_id,
             self.sample_comm_num_groups,
         )
+
     @property
     def field_shapes(self) -> dict[str, list[int]]:
         """Return field shapes for all data readers."""
         return self._collect("field_shape")
-        
+
     def per_worker_init(self, n_workers: int, worker_id: int) -> None:
         """Initialize a specific worker, based on the valid date indices.
 
@@ -330,8 +327,6 @@ class AnemoiDataset(IterableDataset, ABC):
                 base_seed,
                 sanity_rnd,
             )
-        sample = next(self.__iter__())
-        # LOGGER.info(f"TEST SAMPLE: {sample.keys()}, {sample[list(sample.keys())[0]].shape}")
 
     @cached_property
     def shard_shapes(self) -> dict[str, list]:

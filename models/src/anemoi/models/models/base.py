@@ -65,10 +65,8 @@ class BaseGraphModel(nn.Module):
         """
         super().__init__()
         self._graph_data = graph_data
-        print("Graph data type:", type(self._graph_data))
         if isinstance(self._graph_data, PosixPath):
             self._graph_data_dict = _GraphFileDataset(self._graph_data)
-        print("Graph data dict type:", type(self._graph_data_dict))
         self.data_indices = data_indices
         self.statistics = statistics
         self.n_step_input = n_step_input
@@ -171,7 +169,10 @@ class BaseGraphModel(nn.Module):
 
     def _calculate_input_dim_latent(self, dataset_name) -> int:
         """Calculate the latent input dimension."""
-        nodes_name = self._graph_name_hidden + "_" + dataset_name if isinstance(self._graph_name_hidden, str) else self._graph_name_hidden[0]
+        nodes_name = self._as_hidden_node_names(self._graph_name_hidden)[0]
+        print("nodes_name", nodes_name)
+        if nodes_name not in self.node_attributes.attr_ndims:
+            nodes_name = "hidden" + "_" + dataset_name
         return self.node_attributes.attr_ndims[nodes_name]
 
     @staticmethod
@@ -300,28 +301,42 @@ class BaseGraphModel(nn.Module):
 
     def _build_named_node_attributes_graph(self) -> HeteroData:
         node_attributes_graph = HeteroData()
-        for dataset_name in self.dataset_names:
-            # I think my graphs have an old definition where the dataset name is not the same
-            graph = self._graph_data_dict[dataset_name]
-            node_attributes_graph[dataset_name].x = self._graph_data_dict[dataset_name]["data"].x
-            node_attributes_graph[dataset_name].num_nodes = len(self._graph_data_dict[dataset_name]["data"].x)
-            node_attributes_graph[self._graph_name_hidden + "_" + dataset_name].x = self._graph_data_dict[dataset_name][
-                self._graph_name_hidden
-            ].x
-            node_attributes_graph[self._graph_name_hidden + "_" + dataset_name].num_nodes = len(
-                self._graph_data_dict[dataset_name][self._graph_name_hidden].x
-            )
-            del graph
+        if isinstance(self._graph_data, PosixPath):
+            for dataset_name in self.dataset_names:
+                # I think my graphs have an old definition where the dataset name is not the same
+                graph = self._graph_data_dict[dataset_name]
+                node_attributes_graph[dataset_name].x = self._graph_data_dict[dataset_name]["data"].x
+                node_attributes_graph[dataset_name].num_nodes = len(self._graph_data_dict[dataset_name]["data"].x)
+                node_attributes_graph[self._graph_name_hidden + "_" + dataset_name].x = self._graph_data_dict[
+                    dataset_name
+                ][self._graph_name_hidden].x
+                node_attributes_graph[self._graph_name_hidden + "_" + dataset_name].num_nodes = len(
+                    self._graph_data_dict[dataset_name][self._graph_name_hidden].x
+                )
+                del graph
+        else:
 
-        # It seems that the processor is assumed to be common for multi-dataset graphs
-        # Is the encoder/decoder only provided in the .pt files usually?
-        # YES: subgraphs per dataset are provided in the .pt files
-        # Is multi-dataset assuming one graph for all datasets? YES 
-        #TODO: change to fit MD/hecto!
-        # Revisit aurtomatic graph generation and check
-        # for hidden_name in self._as_hidden_node_names(self._graph_name_hidden):
-        #     node_attributes_graph[hidden_name]["data"].x = self._graph_data_dict[hidden_name].x
-        #     node_attributes_graph[hidden_name]["data"].num_nodes = self._graph_data_dict[hidden_name].num_nodes
+            # It seems that the processor is assumed to be common for multi-dataset graphs
+            # Is the encoder/decoder only provided in the .pt files usually?
+            # YES: subgraphs per dataset are provided in the .pt files
+            # Is multi-dataset assuming one graph for all datasets? YES
+            # TODO: change to fit MD/hecto!
+            # Revisit aurtomatic graph generation and check
+            for dataset_name in self.dataset_names:
+                print("dataset_name", dataset_name)
+
+                print("self._graph_data", self._graph_data)
+                print("self._graph_data[dataset_name]", self._graph_data)
+
+                node_attributes_graph[dataset_name].x = self._graph_data["data"].x
+                node_attributes_graph[dataset_name].num_nodes = len(self._graph_data["data"].x)
+
+            for hidden_name in self._as_hidden_node_names(self._graph_name_hidden):
+                print("hidden name", self._graph_name_hidden)
+                print("self._graph_data[hidden_name]", self._graph_data["hidden"])
+                node_attributes_graph[hidden_name].x = self._graph_data["hidden"].x
+
+                node_attributes_graph[hidden_name].num_nodes = self._graph_data["hidden"].num_nodes
 
         return node_attributes_graph
 

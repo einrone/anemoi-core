@@ -10,6 +10,7 @@
 
 import logging
 import warnings
+from pathlib import PosixPath
 from typing import Callable
 from typing import Optional
 
@@ -80,31 +81,64 @@ class AnemoiDiffusionModelEncProcDec(BaseGraphModel):
         # Encoder data -> hidden
         self.encoder_graph_provider = torch.nn.ModuleDict()
         self.encoder = torch.nn.ModuleDict()
-        for dataset_name in self.dataset_names:
-            # Create graph providers
-            self.encoder_graph_provider[dataset_name] = create_graph_provider(
-                graph=self._graph_data[(dataset_name, "to", self._graph_name_hidden)],
-                edge_attributes=model_config.model.encoder.get("sub_graph_edge_attributes"),
-                src_size=self.node_attributes.num_nodes[dataset_name],
-                dst_size=self.node_attributes.num_nodes[self._graph_name_hidden],
-                trainable_size=model_config.model.encoder.get("trainable_size", 0),
+        # for dataset_name in self.dataset_names:
+        # Create graph providers
+        encoder_config = model_config.model.encoders[list(model_config.model.encoders.keys())[0]]
+        self.encoder_graph_provider = create_graph_provider(
+            graph=(
+                self._graph_data[(self.dataset_names[0], "to", self._graph_name_hidden)]
+                if type(self._graph_data) is not PosixPath
+                else self._graph_data
+            ),
+            edge_attributes=encoder_config.get("sub_graph_edge_attributes"),
+            src_size=(
+                self.node_attributes.num_nodes[self.dataset_names[0]]
+                if type(self._graph_data) is not PosixPath
+                else "data"
+            ),
+            dst_size=(
+                self.node_attributes.num_nodes[self._graph_name_hidden]
+                if type(self._graph_data) is not PosixPath
+                else self._graph_name_hidden
+            ),
+            trainable_size=encoder_config.get("trainable_size", 0),
+        )
+        self.encoder = torch.nn.ModuleDict()
+        for encoder_name, encoder_config in model_config.model.encoders.items():
+            encoder_in_channels_src = [self.input_dim[d] for d in self.encoder2datasets[encoder_name]]
+            assert all(ch == encoder_in_channels_src[0] for ch in encoder_in_channels_src), (
+                f"All datasets for encoder {encoder_name} must have the same input dimension"
+                f"but got {encoder_in_channels_src}"
             )
+            # TODO: allow different input dimensions? What happens with multi-domain?
 
-            self.encoder[dataset_name] = instantiate(
-                model_config.model.encoder,
+            self.encoder[str(encoder_name)] = instantiate(
+                encoder_config.mapper,
                 _recursive_=False,  # Avoids instantiation of layer_kernels here
-                in_channels_src=self.input_dim[dataset_name],
-                in_channels_dst=self.node_attributes.attr_ndims[self._graph_name_hidden],
+                in_channels_src=encoder_in_channels_src[0],
+                in_channels_dst=self.input_dim_latent[self.encoder2datasets[encoder_name][0]],
                 hidden_dim=self.num_channels,
-                edge_dim=self.encoder_graph_provider[dataset_name].edge_dim,
+                edge_dim=self.encoder_graph_provider.edge_dim,
             )
 
         # Processor hidden -> hidden
         self.processor_graph_provider = create_graph_provider(
-            graph=self._graph_data[(self._graph_name_hidden, "to", self._graph_name_hidden)],
+            graph=(
+                self._graph_data[(self._graph_name_hidden, "to", self._graph_name_hidden)]
+                if type(self._graph_data) is not PosixPath
+                else self._graph_data
+            ),
             edge_attributes=model_config.model.processor.get("sub_graph_edge_attributes"),
-            src_size=self.node_attributes.num_nodes[self._graph_name_hidden],
-            dst_size=self.node_attributes.num_nodes[self._graph_name_hidden],
+            src_size=(
+                self.node_attributes.num_nodes[self._graph_name_hidden]
+                if type(self._graph_data) is not PosixPath
+                else self._graph_name_hidden
+            ),
+            dst_size=(
+                self.node_attributes.num_nodes[self._graph_name_hidden]
+                if type(self._graph_data) is not PosixPath
+                else self._graph_name_hidden
+            ),
             trainable_size=model_config.model.processor.get("trainable_size", 0),
         )
 
@@ -116,24 +150,48 @@ class AnemoiDiffusionModelEncProcDec(BaseGraphModel):
         )
 
         # Decoder hidden -> data
-        self.decoder_graph_provider = torch.nn.ModuleDict()
+        decoder_config = model_config.model.decoders[list(model_config.model.decoders.keys())[0]]
+        self.decoder_graph_provider = create_graph_provider(
+            graph=(
+                self._graph_data[(self._graph_name_hidden, "to", self.dataset_names[0])]
+                if type(self._graph_data) is not PosixPath
+                else self._graph_data
+            ),
+            edge_attributes=decoder_config.get("sub_graph_edge_attributes"),
+            src_size=(
+                self.node_attributes.num_nodes[self._graph_name_hidden]
+                if type(self._graph_data) is not PosixPath
+                else self._graph_name_hidden
+            ),
+            dst_size=(
+                self.node_attributes.num_nodes[self.dataset_names[0]]
+                if type(self._graph_data) is not PosixPath
+                else "data"
+            ),
+            trainable_size=decoder_config.get("trainable_size", 0),
+        )
+
         self.decoder = torch.nn.ModuleDict()
-        for dataset_name in self.dataset_names:
-            self.decoder_graph_provider[dataset_name] = create_graph_provider(
-                graph=self._graph_data[(self._graph_name_hidden, "to", dataset_name)],
-                edge_attributes=model_config.model.decoder.get("sub_graph_edge_attributes"),
-                src_size=self.node_attributes.num_nodes[self._graph_name_hidden],
-                dst_size=self.node_attributes.num_nodes[dataset_name],
-                trainable_size=model_config.model.decoder.get("trainable_size", 0),
+        for decoder_name, decoder_config in model_config.model.decoders.items():
+            decoder_in_channels_dst = [self.target_dim[d] for d in self.decoder2datasets[decoder_name]]
+            assert all(ch == decoder_in_channels_dst[0] for ch in decoder_in_channels_dst), (
+                f"All datasets for decoder {decoder_name} must have the same target dimension, "
+                f"but got {decoder_in_channels_dst}."
             )
-            self.decoder[dataset_name] = instantiate(
-                model_config.model.decoder,
+            decoder_output_channels_dst = [self.output_dim[d] for d in self.decoder2datasets[decoder_name]]
+            assert all(ch == decoder_output_channels_dst[0] for ch in decoder_output_channels_dst), (
+                f"All datasets for decoder {decoder_name} must have the same output dimension, "
+                f"but got {decoder_output_channels_dst}."
+            )
+
+            self.decoder[str(decoder_name)] = instantiate(
+                decoder_config.mapper,
                 _recursive_=False,  # Avoids instantiation of layer_kernels here
-                in_channels_src=self.num_channels,
-                in_channels_dst=self.input_dim[dataset_name],
+                in_channels_src=self.processor.num_channels,
+                in_channels_dst=decoder_in_channels_dst[0],
                 hidden_dim=self.num_channels,
-                out_channels_dst=self.output_dim[dataset_name],
-                edge_dim=self.decoder_graph_provider[dataset_name].edge_dim,
+                out_channels_dst=decoder_output_channels_dst[0],
+                edge_dim=self.decoder_graph_provider.edge_dim,
             )
 
     def _calculate_input_dim(self, dataset_name: str) -> int:
@@ -348,11 +406,11 @@ class AnemoiDiffusionModelEncProcDec(BaseGraphModel):
             x_skip_dict[dataset_name] = x_skip
             shard_sizes_data_dict[dataset_name] = shard_sizes_data
 
-            encoder_edge_attr, encoder_edge_index, enc_edge_shard_sizes = self.encoder_graph_provider[
-                dataset_name
-            ].get_edges(
+            encoder_edge_attr, encoder_edge_index, enc_edge_shard_sizes = self.encoder_graph_provider.get_edges(
                 batch_size=bse,
                 model_comm_group=model_comm_group,
+                device=x[dataset_name].device,
+                graph_name=dataset_name,
             )
 
             enc_shard_info = BipartiteGraphShardInfo(
@@ -360,8 +418,8 @@ class AnemoiDiffusionModelEncProcDec(BaseGraphModel):
                 dst_nodes=shard_sizes_hidden,
                 edges=enc_edge_shard_sizes,
             )
-
-            x_data_latent, dataset_latents[dataset_name] = self.encoder[dataset_name](
+            encoder_name = self.dataset2encoder[dataset_name]
+            x_data_latent, dataset_latents[dataset_name] = self.encoder[encoder_name](
                 (x_data_latent, x_hidden_latent),
                 batch_size=bse,
                 shard_info=enc_shard_info,
@@ -376,9 +434,15 @@ class AnemoiDiffusionModelEncProcDec(BaseGraphModel):
         x_latent = sum(dataset_latents.values())
 
         # Processor
+        # ASSUME THE PROCESSOR FROM THE FIRST DATASET IN THE BATCH
+        # encoder 1: hecto
+        # encoder 2: global
+        processor_name = dataset_names[0]
         processor_edge_attr, processor_edge_index, proc_edge_shard_sizes = self.processor_graph_provider.get_edges(
             batch_size=bse,
             model_comm_group=model_comm_group,
+            device=x[dataset_name].device,
+            graph_name=processor_name,
         )
 
         x_latent_proc = self.processor(
@@ -399,11 +463,11 @@ class AnemoiDiffusionModelEncProcDec(BaseGraphModel):
         x_out_dict = {}
         for dataset_name in dataset_names:
             # Compute decoder edges using updated latent representation
-            decoder_edge_attr, decoder_edge_index, dec_edge_shard_sizes = self.decoder_graph_provider[
-                dataset_name
-            ].get_edges(
+            decoder_edge_attr, decoder_edge_index, dec_edge_shard_sizes = self.decoder_graph_provider.get_edges(
                 batch_size=bse,
                 model_comm_group=model_comm_group,
+                device=x[dataset_name].device,
+                graph_name=dataset_name,
             )
 
             dec_shard_info = BipartiteGraphShardInfo(
@@ -411,8 +475,8 @@ class AnemoiDiffusionModelEncProcDec(BaseGraphModel):
                 dst_nodes=shard_sizes_data_dict[dataset_name],  # None if not sharded
                 edges=dec_edge_shard_sizes,
             )
-
-            x_out = self.decoder[dataset_name](
+            decoder_name = self.dataset2decoder[dataset_name]
+            x_out = self.decoder[decoder_name](
                 (x_latent, x_data_latent_dict[dataset_name]),
                 batch_size=bse,
                 shard_info=dec_shard_info,

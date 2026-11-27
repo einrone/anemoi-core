@@ -152,7 +152,7 @@ dataloader:
                   select: [lcc, mcc, hcc, tcc, strd, ssrd]
                   # select: [lcc, mcc, hcc, tcc]
               adjust: ["start", "end"]
-              reorder: sort 
+              reorder: sort
         start: null
         end: null
   validation:
@@ -238,10 +238,13 @@ model:
 training:
   num_sanity_val_steps: 0
   # No transfer learning for now, just train from scratch
-  run_id: 4c7c373ced704d5db7bbf21668f4ccdc #restart variogram checkpoint 333 iters bs 1
+  run_id:
   #84de27676b254ef39f15210dec79551a
   #467ff6a23a454a338838b3246b520d11
-  fork_run_id: #ea89f0993f7c4ac791804c713f70a00e #variogram checkpoint
+  fork_run_id: 431a2f32800648da8359199c130d0b7f #variogram 9000 + 1100 iters lr 1e-4
+  #9ec45dba5f4e458b993d3aac6ed7df8b #variogram checkpoint 9000 iters bs 1
+  #4c7c373ced704d5db7bbf21668f4ccdc #restart variogram checkpoint 333 iters bs 1
+  #ea89f0993f7c4ac791804c713f70a00e #variogram checkpoint
   #51e225bccd9143f9bf12ed251a8f00ed
   #51e225bccd9143f9bf12ed251a8f00ed
   # 4e0cfed768bc445c9d88a3d450e24ec6
@@ -250,11 +253,11 @@ training:
   transfer_learning: True
   load_weights_only: True
   max_epochs: null
-  max_steps: 9000
+  max_steps: 18000
   lr:
-    rate: 1e-5
+    rate: 1e-4
     min: 3e-7 #3e-7
-    warmup: 10
+    warmup: 100
   per_domain_weight_frac_of_total: 0.60 # Try 60 percent # Try dropout
   ensemble_size_per_device: 1
   scalers:
